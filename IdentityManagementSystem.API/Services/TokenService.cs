@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using IdentityManagementSystem.API.Data;
 using IdentityManagementSystem.API.Models;
@@ -25,9 +25,9 @@ namespace IdentityManagementSystem.API.Services
         /// </summary>
         /// <param name="user">کاربری که برای آن توکن تولید می‌شود</param>
         /// <returns>شیء شامل Access Token و Refresh Token</returns>
-        public async Task<object> GenerateTokensAsync(User user)
+        public async Task<object> GenerateTokensAsync(User user, bool isSso = false)
         {
-            var accessToken = await GenerateJwtToken(user);
+            var accessToken = await GenerateJwtToken(user, isSso);
             var refreshTokenString = Guid.NewGuid().ToString();
             var refreshToken = new RefreshToken
             {
@@ -35,6 +35,8 @@ namespace IdentityManagementSystem.API.Services
                 Token = refreshTokenString,
                 ExpiryDate = DateTime.UtcNow.AddDays(7),
                 IsRevoked = false,
+                SecurityStamp = user.SecurityStamp,
+                IsSso = isSso,
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -118,7 +120,7 @@ namespace IdentityManagementSystem.API.Services
         /// </summary>
         /// <param name="user">کاربری که برای آن توکن تولید می‌شود</param>
         /// <returns>رشته JWT با اعتبار ۱۵ دقیقه</returns>
-        private async Task<string> GenerateJwtToken(User user)
+        private async Task<string> GenerateJwtToken(User user, bool isSso)
         {
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -131,6 +133,8 @@ namespace IdentityManagementSystem.API.Services
             var claims = new List<Claim>
 {
     new Claim("UserId", user.UserId.ToString()),
+    new Claim("account_stamp", user.SecurityStamp.ToString()),
+    new Claim("auth_method", isSso ? "sso" : "password"),
     new Claim("Username", user.Username),
 
     new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),

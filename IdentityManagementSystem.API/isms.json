@@ -1,0 +1,92 @@
+{
+  "IsmsSettings": {
+    "Context": "AccessControl",
+    "AlertRoleCode": "ADMIN",
+    "AccountPolicySettings": {
+      "FailedLoginLimit": 5,
+      "LockoutDurationInMinutes": 15,
+      "AdminAccountInactivityThresholdInDays": 30,
+      "UserAccountInactivityThresholdInDays": 60
+    },
+    "UsernamePolicySettings": {
+      "DisallowedUsernames": [
+        "root",
+        "admin",
+        "administrator",
+        "adminstrator",
+        "user",
+        "test",
+        "guest",
+        "manager",
+        "support",
+        "superuser",
+        "sysadmin",
+        "staff",
+        "webmaster",
+        "developer",
+        "operator",
+        "security",
+        "service",
+        "backup",
+        "console",
+        "dbadmin",
+        "testuser",
+        "default",
+        "guestuser",
+        "serviceaccount"
+      ],
+      "MinLenghtUsername": 5
+    },
+    "PasswordPolicySettings": {
+      "MinPasswordLengthForGeneralUsers": 10,
+      "MinPasswordLengthForAdminUsers": 13,
+      "RequireUppercase": true,
+      "UppercaseLen": 1,
+      "RequireLowercase": true,
+      "LowercaseLen": 1,
+      "RequireSpecialCharacter": true,
+      "SpecialCharacterLen": 2,
+      "EnablePasswordHistoryChecking": true,
+      "UniqueInHistoryCount": 5,
+      "DisallowedPasswords": [
+        "qwerty",
+        "123456789",
+        "password",
+        "P@ssw0rd",
+        "123456",
+        "12345",
+        "1234",
+        "password1",
+        "welcome",
+        "admin",
+        "letmein",
+        "123123",
+        "1q2w3e4r",
+        "qwertyuiop",
+        "abc123",
+        "password123",
+        "sunshine",
+        "iloveyou",
+        "trustno1",
+        "dragon",
+        "monkey",
+        "letmein123",
+        "welcome123",
+        "qwerty123",
+        "123qwe",
+        "football",
+        "password1!",
+        "123abc",
+        "1qaz2wsx",
+        "qazwsx",
+        "master",
+        "shadow"
+      ],
+      "AdminPasswordChangeDuration": 30,
+      "UserPasswordChangeDuration": 60
+    },
+    "EncryptionPolicySettings": {
+      "Enabled": false
+    }
+  }
+}

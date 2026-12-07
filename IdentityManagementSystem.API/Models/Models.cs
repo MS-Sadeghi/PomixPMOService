@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace IdentityManagementSystem.API.Models
@@ -23,6 +23,14 @@ namespace IdentityManagementSystem.API.Models
 
         public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? LastLogin { get; set; }
+        public DateTime PolicyStartUtc { get; set; } = DateTime.UtcNow;
+        public DateTime? LastPasswordChangeUtc { get; set; }
+        public DateTime? LockedUntilUtc { get; set; }
+        public int FailedLoginAttempts { get; set; }
+        public bool MustChangePassword { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public string PasswordHistory { get; set; } = "[]";
+        [System.Text.Json.Serialization.JsonIgnore] public Guid SecurityStamp { get; set; } = Guid.NewGuid();
+        [Timestamp] public byte[] AccountVersion { get; set; } = null!;
         public bool IsActive { get; set; } = true;
     }
 
@@ -292,6 +300,8 @@ namespace IdentityManagementSystem.API.Models
         [Required]
         public DateTime ExpiryDate { get; set; }
 
+        public Guid? SecurityStamp { get; set; }
+        public bool IsSso { get; set; }
         public bool IsRevoked { get; set; }
 
         [Required]

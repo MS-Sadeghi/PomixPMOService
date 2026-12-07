@@ -1,4 +1,4 @@
-﻿using IdentityManagementSystem.API.Data;
+using IdentityManagementSystem.API.Data;
 using IdentityManagementSystem.API.Models;
 using IdentityManagementSystem.API.Models.ViewModels;
 using IdentityManagementSystem.API.Services;
@@ -22,6 +22,7 @@ namespace IdentityManagementSystem.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IdentityManagementSystemContext _context;
+        private readonly AccountPolicy _policy;
         private readonly TokenService _tokenService;
         private readonly IMemoryCache _memoryCache;
         private readonly IHostEnvironment _hostEnvironment;
@@ -31,6 +32,7 @@ namespace IdentityManagementSystem.API.Controllers
         public AuthController(
             IdentityManagementSystemContext context,
             TokenService tokenService,
+            AccountPolicy policy,
             IMemoryCache memoryCache,
             IHostEnvironment hostEnvironment,
             IServiceScopeFactory serviceScopeFactory,
@@ -38,6 +40,7 @@ namespace IdentityManagementSystem.API.Controllers
         {
             _context = context;
             _tokenService = tokenService;
+            _policy = policy;
             _memoryCache = memoryCache;
             _hostEnvironment = hostEnvironment;
             _serviceScopeFactory = serviceScopeFactory;
@@ -55,18 +58,32 @@ namespace IdentityManagementSystem.API.Controllers
                 .Include(u => u.Role)
                 .FirstOrDefaultAsync(u => u.Username == loginViewModel.Username);
 
-            if (user == null || !BCrypt.Net.BCrypt.Verify(loginViewModel.Password, user.PasswordHash))
-                return Unauthorized(new
-                {
-                    message = "نام کاربری یا رمز عبور اشتباه است."
-                });
-
+            if (user == null || !await _policy.Available(user))
+                return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
+            if (!BCrypt.Net.BCrypt.Verify(loginViewModel.Password, user.PasswordHash))
+            {
+                await _policy.Fail(user);
+                return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
+            }
+            if (_policy.Expired(user))
+            {
+                if (loginViewModel.NewPassword == null || loginViewModel.NewPassword != loginViewModel.Confirmation)
+                    return StatusCode(428, new { message = "رمز تازه و تکرار آن را وارد کنید. " + _policy.Guidance(user) });
+                var error = await _policy.SetPassword(user, loginViewModel.NewPassword, false);
+                if (error != null) return StatusCode(428, new { message = error });
+                await _context.SaveChangesAsync();
+                await LogAction(user.UserId, "ISMS_Renewal", user.Username, "Password renewed");
+                return StatusCode(409, new { message = "رمز تغییر کرد. با رمز تازه وارد شوید." });
+            }
+            user.FailedLoginAttempts = 0;
+            user.LockedUntilUtc = null;
             // بروزرسانی آخرین ورود 
             user.LastLogin = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
             // تولید توکن‌ها
             var tokens = await _tokenService.GenerateTokensAsync(user);
+            await LogAction(user.UserId, "Login_Success", user.Username, "Password login");
 
             // خروجی شامل اطلاعات کاربر و توکن‌ها
             return Ok(new
@@ -130,9 +147,10 @@ namespace IdentityManagementSystem.API.Controllers
             }
 
             var user = matches[0];
+            if (!await _policy.Available(user)) return Unauthorized();
             user.LastLogin = DateTime.UtcNow;
             await _context.SaveChangesAsync();
-            var tokens = await _tokenService.GenerateTokensAsync(user);
+            var tokens = await _tokenService.GenerateTokensAsync(user, true);
             await LogAction(user.UserId, "Sso_Success", user.Username, $"Signed in through intranet SSO (intranet user {identity.Username})");
 
             return Ok(new
@@ -155,11 +173,11 @@ namespace IdentityManagementSystem.API.Controllers
                 return Unauthorized("Refresh Token نامعتبر یا منقضی شده است.");
 
             var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.UserId == refreshToken.UserId);
-            if (user == null)
-                return Unauthorized("کاربر یافت نشد.");
+            if (user == null || !await _policy.Available(user) || user.SecurityStamp != refreshToken.SecurityStamp ||
+                (!refreshToken.IsSso && _policy.Expired(user))) return Unauthorized();
 
             object value = await _tokenService.RevokeRefreshTokenAsync(model.RefreshToken);
-            var newTokens = await _tokenService.GenerateTokensAsync(user);
+            var newTokens = await _tokenService.GenerateTokensAsync(user, refreshToken.IsSso);
 
             await LogAction(user.UserId, "Refresh_Success", user.Username, "Token refreshed");
 
@@ -189,7 +207,7 @@ namespace IdentityManagementSystem.API.Controllers
             {
                 NationalId = viewModel.NationalId,
                 Username = viewModel.Username,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(viewModel.Password),
+                
                 Name = viewModel.Name,
                 LastName = viewModel.LastName,
                 MobileNumber = viewModel.MobileNumber,
@@ -198,6 +216,8 @@ namespace IdentityManagementSystem.API.Controllers
                 IsActive = true
             };
 
+            if (_policy.UsernameError(user.Username) is string nameError) return BadRequest(new { message = nameError });
+            if (await _policy.SetPassword(user, viewModel.Password, true) is string error) return BadRequest(new { message = error });
             _context.Users.Add(user);
             await _context.SaveChangesAsync(); // کاربر ثبت می‌شود
 
@@ -262,6 +282,8 @@ namespace IdentityManagementSystem.API.Controllers
                     RoleId = u.RoleId,
                     CreatedAt = u.CreatedAt,
                     LastLogin = u.LastLogin,
+                    LockedUntilUtc = u.LockedUntilUtc,
+                    MustChangePassword = u.MustChangePassword,
                     IsActive = u.IsActive,          //  اضافه شد تا وضعیت فعال/غیرفعال هم برگرده
                     MobileNumber = u.MobileNumber   //  اضافه شد برای نمایش شماره موبایل
                 })
@@ -296,7 +318,10 @@ namespace IdentityManagementSystem.API.Controllers
                 user.LastName = model.LastName;
 
             if (!string.IsNullOrEmpty(model.Username))
+                {
+                if (user.Username != model.Username && _policy.UsernameError(model.Username) is string nameError) return BadRequest(new { message = nameError });
                 user.Username = model.Username;
+            }
 
             if (!string.IsNullOrEmpty(model.NationalId))
                 user.NationalId = model.NationalId;
@@ -304,12 +329,18 @@ namespace IdentityManagementSystem.API.Controllers
             if (!string.IsNullOrEmpty(model.MobileNumber))
                 user.MobileNumber = model.MobileNumber;
 
-            if (model.RoleId.HasValue && model.RoleId.Value > 0)
+            if (model.RoleId.HasValue && model.RoleId.Value > 0 && user.RoleId != model.RoleId.Value)
+            {
                 user.RoleId = model.RoleId.Value;
+                user.SecurityStamp = Guid.NewGuid();
+                user.MustChangePassword = true;
+            }
 
             // اگر رمز جدید فرستاده شده بود، بروزرسانی کن
             if (!string.IsNullOrEmpty(model.Password))
-                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(model.Password);
+                {
+                if (await _policy.SetPassword(user, model.Password, true) is string error) return BadRequest(new { message = error });
+            }
 
             await _context.SaveChangesAsync();
             await LogAction(user.UserId, "UpdateUser_Success", user.Username, "User updated successfully");
@@ -331,6 +362,7 @@ namespace IdentityManagementSystem.API.Controllers
                 return BadRequest("کاربر از قبل غیرفعال است.");
 
             user.IsActive = false;
+            user.SecurityStamp = Guid.NewGuid();
             await _context.SaveChangesAsync();
             await LogAction(user.UserId, "SoftDeleteUser", user.Username, "User deactivated");
 
@@ -350,6 +382,10 @@ namespace IdentityManagementSystem.API.Controllers
                 return BadRequest("کاربر از قبل فعال است.");
 
             user.IsActive = true;
+            user.PolicyStartUtc = DateTime.UtcNow;
+            user.SecurityStamp = Guid.NewGuid();
+            user.LockedUntilUtc = null;
+            user.FailedLoginAttempts = 0;
             await _context.SaveChangesAsync();
             await LogAction(user.UserId, "RestoreUser", user.Username, "User restored");
 
@@ -481,7 +517,7 @@ namespace IdentityManagementSystem.API.Controllers
             if (!BCrypt.Net.BCrypt.Verify(model.CurrentPassword, user.PasswordHash))
                 return BadRequest("رمز عبور فعلی اشتباه است.");
 
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(model.NewPassword);
+            if (await _policy.SetPassword(user, model.NewPassword, false) is string error) return BadRequest(new { message = error });
             await _context.SaveChangesAsync();
 
             await LogAction(userId, "ChangePassword_Success", user.Username, "Password changed successfully");
@@ -607,7 +643,7 @@ namespace IdentityManagementSystem.API.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> ResetForgotPassword([FromBody] ForgotPasswordResetViewModel model)
         {
-            if (!ModelState.IsValid || model.NewPassword != model.ConfirmNewPassword || !IsStrongPassword(model.NewPassword))
+            if (!ModelState.IsValid || model.NewPassword != model.ConfirmNewPassword)
                 return BadRequest(new { message = "رمز عبور جدید معتبر نیست یا با تأیید آن یکسان نیست." });
 
             var resetKey = BuildForgotPasswordResetKey(model.ResetToken);
@@ -618,7 +654,7 @@ namespace IdentityManagementSystem.API.Controllers
             if (user == null)
                 return BadRequest(new { message = "نشست بازنشانی نامعتبر یا منقضی شده است." });
 
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(model.NewPassword);
+            if (await _policy.SetPassword(user, model.NewPassword, false) is string error) return BadRequest(new { message = error });
             await _context.SaveChangesAsync();
             _memoryCache.Remove(resetKey);
 
@@ -653,6 +689,7 @@ namespace IdentityManagementSystem.API.Controllers
                     user.Username,
                     user.Name,
                     user.LastName,
+                    PasswordDaysLeft = (int)Math.Ceiling((_policy.ExpiresAt(user) - DateTime.UtcNow).TotalDays),
                     Role = user.Role?.RoleName ?? "بدون نقش"
                 };
 
@@ -784,16 +821,6 @@ namespace IdentityManagementSystem.API.Controllers
         private static bool IsValidMobileNumber(string? mobileNumber)
             => !string.IsNullOrWhiteSpace(mobileNumber) && Regex.IsMatch(mobileNumber, "^09\\d{9}$");
 
-        private static bool IsStrongPassword(string? password)
-        {
-            if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
-                return false;
-
-            return password.Any(char.IsLower) &&
-                   password.Any(char.IsUpper) &&
-                   password.Any(char.IsDigit) &&
-                   password.Any(ch => !char.IsLetterOrDigit(ch));
-        }
     }
 
     public class RefreshRequestViewModel
@@ -832,7 +859,7 @@ namespace IdentityManagementSystem.API.Controllers
         public string ResetToken { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "رمز عبور جدید الزامی است.")]
-        [RegularExpression("^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\da-zA-Z]).{8,}$", ErrorMessage = "رمز عبور باید حداقل ۸ کاراکتر و شامل حرف بزرگ، حرف کوچک، عدد و نویسه خاص باشد.")]
+
         public string NewPassword { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "تأیید رمز عبور الزامی است.")]

@@ -1,9 +1,11 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace IdentityManagementSystem.UI.Areas.Security.Models
 {
     public class UserViewModel
     {
+        public DateTime? LockedUntilUtc { get; set; }
+        public bool MustChangePassword { get; set; }
         public long UserId { get; set; }
         public string NationalId { get; set; } = string.Empty;
         public string Username { get; set; } = string.Empty;
@@ -32,7 +34,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Models
         public string Username { get; set; }
 
         [Required(ErrorMessage = "رمز عبور الزامی است")]
-        [MinLength(6, ErrorMessage = "رمز عبور باید حداقل 6 کاراکتر باشد")]
+        [MinLength(10, ErrorMessage = "رمز عبور باید حداقل ۱۰ نویسه باشد")]
         public string Password { get; set; }
 
         [Required(ErrorMessage = "تأیید رمز عبور الزامی است")]
@@ -50,6 +52,8 @@ namespace IdentityManagementSystem.UI.Areas.Security.Models
 
     public class LoginViewModel
     {
+        public string? NewPassword { get; set; }
+        public string? Confirmation { get; set; }
         [Required(ErrorMessage = "فیلد {0} الزامی است")]
         [Display(Name = "نام کاربری")]
         public string? Username { get; set; }

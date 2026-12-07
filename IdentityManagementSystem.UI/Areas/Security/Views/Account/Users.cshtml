@@ -1,4 +1,4 @@
-﻿@using IdentityManagementSystem.UI.Helper
+@using IdentityManagementSystem.UI.Helper
 @using IdentityManagementSystem.UI.Areas.Security.Models
 @model IEnumerable<UserViewModel>
 @{
@@ -56,6 +56,7 @@
                         <th>نام کاربری</th>
                         <th>تاریخ ثبت</th>
                         <th>آخرین ورود</th>
+                        <th>وضعیت حساب</th>
                         <th>عملیات</th>
                     </tr>
                 </thead>
@@ -86,7 +87,12 @@
                                     <span class="d-block fs-13 text-muted">@user.LastLogin.ToPersianDate()</span>
                                 </td>
                                 <td>
-                                    <div class="btn-list">
+                                    @if (!user.IsActive) { <span class="badge bg-secondary-transparent">غیرفعال</span> }
+                                    else if (user.LockedUntilUtc > DateTime.UtcNow) { <span class="badge bg-warning-transparent">قفل موقت</span> }
+                                    else { <span class="badge bg-success-transparent">فعال</span> }
+                                    @if (user.MustChangePassword) { <span class="d-block small text-muted">تغییر رمز در ورود بعدی</span> }
+                                </td>
+                                <td><div class="btn-list">
                                         <button class="btn btn-primary-light btn-icon btn-sm btn-edit" data-id="@user.UserId" data-bs-placement="top" data-bs-toggle="tooltip" title="ویرایش">
                                             <i class="ti ti-edit"></i>
                                         </button>
@@ -101,7 +107,7 @@
                     else
                     {
                         <tr id="noDataRow">
-                            <td colspan="6" class="text-center">هیچ کاربری یافت نشد.</td>
+                            <td colspan="7" class="text-center">هیچ کاربری یافت نشد.</td>
                         </tr>
                     }
                 </tbody>
@@ -165,14 +171,15 @@
                     <div class="row">
                         <div class="col-xl-6 mb-3">
                             <label class="form-label" for="Password">رمز عبور</label>
+                            <partial name="_PasswordGuidance" />
                             <div class="input-group" id="Password-toggle1">
                                 <span class="input-group-text toggle-password-icon" style="cursor:pointer;">
                                     <i class="ti ti-eye"></i>
                                 </span>
-                                <input class="form-control toggle-password-input" type="password" id="Password" name="Password" placeholder="رمز عبور" autocomplete="new-password" required minlength="6">
+                                <input class="form-control toggle-password-input" type="password" id="Password" name="Password" placeholder="رمز عبور" autocomplete="new-password" required minlength="10">
                             </div>
                             <div class="valid-feedback">معتبر است!</div>
-                            <div class="invalid-feedback">لطفاً رمز عبور را وارد کنید (حداقل 6 کاراکتر).</div>
+                            <div class="invalid-feedback">رمز موقت باید با قواعد نقش کاربر سازگار باشد.</div>
                         </div>
                         <div class="col-xl-6 mb-3">
                             <label class="form-label" for="ConfirmPassword">تأیید رمز عبور</label>
@@ -249,11 +256,12 @@
                     <div class="row">
                         <div class="col-xl-6 mb-3">
                             <label class="form-label" for="editPassword">رمز عبور جدید</label>
+                            <partial name="_PasswordGuidance" />
                             <div class="input-group">
                                 <span class="input-group-text toggle-password-icon" style="cursor:pointer;">
                                     <i class="ti ti-eye"></i>
                                 </span>
-                                <input class="form-control toggle-password-input" type="password" id="editPassword" name="Password" minlength="6">
+                                <input class="form-control toggle-password-input" type="password" id="editPassword" name="Password" minlength="10">
                             </div>
                         </div>
                         <div class="col-xl-6 mb-3">
@@ -295,6 +303,25 @@
             });
         });
 
+        const savedNotice = sessionStorage.getItem('accesscontrol.userNotice');
+        if (savedNotice) {
+            sessionStorage.removeItem('accesscontrol.userNotice');
+            accountToast(savedNotice, true);
+        }
+        for (const [selectId, inputId] of [['RoleId', 'Password'], ['editRoleId', 'editPassword']]) {
+            const select = document.getElementById(selectId);
+            const input = document.getElementById(inputId);
+            const hint = input.closest('.col-xl-6').querySelector('.form-text');
+            function updateGuidance() {
+                const admin = select.value === '3' || select.selectedOptions[0]?.textContent.trim() === 'ادمین';
+                input.minLength = admin ? 13 : 10;
+                hint.textContent = admin
+                    ? 'رمز مدیر حداقل ۱۳ نویسه، با حرف بزرگ، حرف کوچک و دو نویسهٔ ویژه است. از پنج رمز اخیر استفاده نکنید.'
+                    : 'رمز کاربر حداقل ۱۰ نویسه، با حرف بزرگ، حرف کوچک و دو نویسهٔ ویژه است. از پنج رمز اخیر استفاده نکنید.';
+            }
+            select.addEventListener('change', updateGuidance);
+            select.closest('.modal').addEventListener('show.bs.modal', updateGuidance);
+        }
         loadRolesForModal('RoleId');
         loadRolesForModal('editRoleId');
 
@@ -347,12 +374,12 @@
                         document.getElementById('editConfirmPassword').value = '';
                         editModal.show();
                     } else {
-                        alert(response.message);
+                        accountToast(response.message);
                     }
                 })
                 .catch(error => {
                     console.error('Error:', error);
-                    alert('خطا در دریافت اطلاعات کاربر');
+                    accountToast('خطا در دریافت اطلاعات کاربر');
                 });
             });
         });
@@ -375,17 +402,17 @@
                     .then(response => response.json())
                     .then(response => {
                         if (response.success) {
-                            alert(response.message);
+                            sessionStorage.setItem('accesscontrol.userNotice', response.message);
                             setTimeout(function() {
                                 location.reload();
                             }, 1000);
                         } else {
-                            alert(response.message);
+                            accountToast(response.message);
                         }
                     })
                     .catch(error => {
                         console.error('Error:', error);
-                        alert('خطا در حذف کاربر');
+                        accountToast('خطا در حذف کاربر');
                     });
                 }
             });
@@ -398,7 +425,7 @@
         var confirmPassword = document.getElementById('editConfirmPassword').value;
 
         if (password && password !== confirmPassword) {
-            alert('رمز عبور و تأیید رمز عبور یکسان نیستند');
+            accountToast('رمز عبور و تأیید رمز عبور یکسان نیستند');
             return;
         }
 
@@ -418,18 +445,18 @@
         .then(response => response.json())
         .then(response => {
             if (response.success) {
-                alert('کاربر با موفقیت به‌روزرسانی شد');
+                sessionStorage.setItem('accesscontrol.userNotice', response.message);
                 editModal.hide();
                 setTimeout(function() {
                     location.reload();
                 }, 1000);
             } else {
-                alert(response.message || 'خطا در به‌روزرسانی');
+                accountToast(response.message || 'خطا در به‌روزرسانی');
             }
         })
         .catch(error => {
             console.error('Error:', error);
-            alert('خطا در به‌روزرسانی کاربر');
+            accountToast('خطا در به‌روزرسانی کاربر');
         });
     });
 
@@ -440,7 +467,7 @@
             var confirmPassword = document.getElementById('ConfirmPassword').value;
 
             if (password !== confirmPassword) {
-                alert('رمز عبور و تأیید رمز عبور یکسان نیستند');
+                accountToast('رمز عبور و تأیید رمز عبور یکسان نیستند');
                 return;
             }
 
@@ -460,18 +487,18 @@
             .then(response => response.json())
             .then(response => {
                 if (response.success) {
-                    alert('کاربر با موفقیت ایجاد شد');
+                    sessionStorage.setItem('accesscontrol.userNotice', response.message);
                     addModal.hide();
                     setTimeout(function() {
                         location.reload();
                     }, 1000);
                 } else {
-                    alert(response.message || 'خطا در ایجاد کاربر');
+                    accountToast(response.message || 'خطا در ایجاد کاربر');
                 }
             })
             .catch(error => {
                 console.error('Error:', error);
-                alert('خطا در ایجاد کاربر');
+                accountToast('خطا در ایجاد کاربر');
             });
         });
 
@@ -484,6 +511,11 @@
             document.getElementById('editUserForm').reset();
         });
     });
+
+    function accountToast(message, success = false) {
+        Toastify({ text: message, escapeMarkup: true, duration: 5500, close: true, gravity: "top", position: "left",
+            style: { background: success ? "#23704d" : "#953535", direction: "rtl" } }).showToast();
+    }
 
     function loadRolesForModal(selectId) {
         fetch('@Url.Action("GetRoles", "Account")', {

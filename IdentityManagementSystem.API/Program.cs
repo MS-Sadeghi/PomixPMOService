@@ -1,4 +1,4 @@
-﻿using IdentityManagementSystem.API.Controllers;
+using IdentityManagementSystem.API.Controllers;
 using IdentityManagementSystem.API.Data;
 using IdentityManagementSystem.API.Infrastructure;
 using IdentityManagementSystem.API.Modules.AccessControlReports;
@@ -12,6 +12,8 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddJsonFile("isms.json", optional: false).AddEnvironmentVariables();
+builder.Services.AddScoped<IdentityManagementSystem.API.Services.AccountPolicy>();
 
 // --- DbContext ---
 builder.Services.AddDbContext<IdentityManagementSystemContext>(options =>
@@ -47,6 +49,22 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
+    options.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async ctx =>
+        {
+            var services = ctx.HttpContext.RequestServices;
+            var db = services.GetRequiredService<IdentityManagementSystemContext>();
+            var policy = services.GetRequiredService<IdentityManagementSystem.API.Services.AccountPolicy>();
+            var principal = ctx.Principal!;
+            if (!long.TryParse(principal.FindFirst("UserId")?.Value, out var id) ||
+                !Guid.TryParse(principal.FindFirst("account_stamp")?.Value, out var stamp) ||
+                await db.Users.Include(u => u.Role).SingleOrDefaultAsync(u => u.UserId == id) is not { } account ||
+                account.SecurityStamp != stamp || !await policy.Available(account) ||
+                (principal.FindFirst("auth_method")?.Value != "sso" && policy.Expired(account)))
+                ctx.Fail("Account session expired.");
+        }
+    };
     options.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = true,

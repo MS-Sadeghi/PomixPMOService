@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace IdentityManagementSystem.UI.Areas.Security.Models
 {
@@ -91,7 +91,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Models
         public string ResetToken { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "رمز عبور جدید الزامی است.")]
-        [RegularExpression("^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^\\da-zA-Z]).{8,}$", ErrorMessage = "رمز عبور باید حداقل ۸ کاراکتر و شامل حرف بزرگ، حرف کوچک، عدد و نویسه خاص باشد.")]
+
         public string NewPassword { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "تأیید رمز عبور الزامی است.")]

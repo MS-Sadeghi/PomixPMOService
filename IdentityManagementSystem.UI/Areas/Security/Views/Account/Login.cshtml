@@ -1,4 +1,4 @@
-﻿@using IdentityManagementSystem.UI.Areas.Security.Models
+@using IdentityManagementSystem.UI.Areas.Security.Models
 @model LoginViewModel
 @using DNTCaptcha.Core
 @{
@@ -289,6 +289,14 @@
                         <span class="input-group-text"><i class="ti ti-lock text-muted"></i></span>
                         <input asp-for="Password" type="password" class="form-control" placeholder="رمز عبور" autocomplete="current-password" required />
                     </div>
+                    <div id="renew-password" class="border rounded p-3 mt-3" hidden>
+                        <strong>تعیین رمز تازه</strong>
+                        <p class="mb-2">برای ادامهٔ ورود، رمز موقت یا منقضی‌شده را تغییر دهید.</p>
+                        <div id="renew-feedback" class="small mb-2" aria-live="polite"></div>
+                        <partial name="_PasswordGuidance" />
+                        <label for="NewPassword">رمز جدید</label><input id="NewPassword" name="NewPassword" type="password" autocomplete="new-password" class="form-control" />
+                        <label for="Confirmation">تکرار رمز جدید</label><input id="Confirmation" name="Confirmation" type="password" autocomplete="new-password" class="form-control" />
+                    </div>
                     <span asp-validation-for="Password" class="text-danger d-block mt-1"></span>
                     <a class="float-end link-danger fw-medium fs-12 mt-1"
                        asp-area="Security" asp-controller="Account" asp-action="ForgotPassword">
@@ -398,7 +406,18 @@
                     if (res.success) { text.text("ورود موفق"); window.location.href = res.redirectUrl; }
                     else {
                         spinner.addClass("d-none"); text.text("ورود"); btn.prop("disabled", false);
-                        showToast(res.message || "خطا در ورود", false);
+                        if (res.renew !== undefined) {
+                            $("#renew-password").prop("hidden", !res.renew);
+                            if (res.renew) {
+                                $("#renew-feedback").text(res.message);
+                                text.text("ثبت رمز تازه");
+                                $("#NewPassword").trigger("focus");
+                            } else {
+                                $("#Password,#NewPassword,#Confirmation").val("");
+                                $("#Password").trigger("focus");
+                            }
+                        }
+                        showToast(res.message || "خطا در ورود", res.renewed === true);
                         $('.captcha-refresh').click(); $('.captchaInput').val('');
                     }
                 },

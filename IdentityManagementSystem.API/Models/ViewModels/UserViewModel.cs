@@ -1,10 +1,12 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace IdentityManagementSystem.API.Models.ViewModels
 {
     public class UserViewModel
     {
+        public DateTime? LockedUntilUtc { get; set; }
+        public bool MustChangePassword { get; set; }
 
         public long UserId { get; set; }
         public string NationalId { get; set; } = string.Empty;
@@ -48,6 +50,8 @@ namespace IdentityManagementSystem.API.Models.ViewModels
 
     public class LoginViewModel
     {
+        public string? NewPassword { get; set; }
+        public string? Confirmation { get; set; }
         [Required]
         [StringLength(50)]
         public string? Username { get; set; }

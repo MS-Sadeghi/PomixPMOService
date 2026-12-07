@@ -23,7 +23,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <Folder Include="Modules\AccessControlReports\GetSum\" />
+	  <Reference Include="ISMSControlsValidator"><HintPath>Libraries/ISMSControlsValidator.dll</HintPath><Private>true</Private></Reference>
+      <Content Update="isms.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <Folder Include="Modules\AccessControlReports\GetSum\" />
 	  <Folder Include="Modules\AccessControlReports\TrafficByNationalId\" />
 	  <Folder Include="Modules\AccessControlReports\TrafficByPlates\" />
 	  <Folder Include="Modules\AccessControlReports\TrafficByType\" />

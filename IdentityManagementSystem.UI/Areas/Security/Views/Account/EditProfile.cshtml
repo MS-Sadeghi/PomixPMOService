@@ -1,10 +1,14 @@
-﻿@using IdentityManagementSystem.UI.Areas.Security.Models
+@using IdentityManagementSystem.UI.Areas.Security.Models
 @model UserInfo
 @{
     ViewData["Title"] = "پروفایل";
     Layout = "~/Areas/AccessControlReports/Views/Shared/_AccessControlReportsLayout.cshtml";
 }
 
+@if (ViewBag.PasswordDaysLeft is int days && days <= 7)
+{
+    <div class="alert alert-warning">@(days <= 0 ? "زمان تغییر رمز عبور شما رسیده است." : $"تا انقضای رمز عبور شما {days} روز باقی مانده است.")</div>
+}
 <div class="my-4 page-header-breadcrumb d-flex align-items-center justify-content-between flex-wrap gap-2">
     <div>
         <nav>
@@ -69,7 +73,7 @@
                                             <span class="input-group-text toggle-password" style="cursor: pointer;">
                                                 <i class="ti ti-eye"></i>
                                             </span>
-                                            <input class="form-control" type="password" name="CurrentPassword"
+                                <input class="form-control" type="password" name="CurrentPassword"
                                                    autocomplete="current-password" placeholder="رمز عبور فعلی">
                                         </div>
                                     </div>
@@ -85,6 +89,7 @@
                                             <input class="form-control" type="password" name="NewPassword"
                                                    autocomplete="new-password" placeholder="رمز عبور جدید">
                                         </div>
+                                        <partial name="_PasswordGuidance" />
                                     </div>
 
                                     <div class="col-xl-3">
@@ -137,6 +142,7 @@
                         if (response && response.success) {
                             showToast(response.message || "رمز عبور با موفقیت تغییر کرد", true);
                             form[0].reset();
+                            if (response.redirectUrl) window.location.assign(response.redirectUrl);
                         } else {
                             showToast(response?.message || "خطا در تغییر رمز عبور", false);
                         }

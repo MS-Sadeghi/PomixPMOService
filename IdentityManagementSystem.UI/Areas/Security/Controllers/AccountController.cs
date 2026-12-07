@@ -1,4 +1,4 @@
-﻿using DNTCaptcha.Core;
+using DNTCaptcha.Core;
 using IdentityManagementSystem.UI.Areas.Security.Models;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -103,9 +103,14 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    if ((int)response.StatusCode is 428 or 409)
+                    {
+                        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                        return Json(new { success = false, renew = (int)response.StatusCode == 428, renewed = (int)response.StatusCode == 409, message = body.GetProperty("message").GetString() });
+                    }
                     if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                     {
-                        return Json(new { success = false, message = "نام کاربری یا رمز عبور نامعتبر است." });
+                        return Json(new { success = false, message = "ورود انجام نشد. اطلاعات ورود را بررسی کنید. اگر چند بار تلاش کرده‌اید، پس از پایان قفل موقت دوباره وارد شوید." });
                     }
 
                     return Json(new { success = false, message = "ارتباط با سرور برقرار نشد. لطفاً بعداً دوباره تلاش کنید." });
@@ -305,7 +310,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return Json(new { success = true, message = "کاربر با موفقیت ایجاد شد" });
+                    return Json(new { success = true, message = "حساب ایجاد شد. کاربر باید رمز موقت را در اولین ورود تغییر دهد." });
                 }
                 else
                 {
@@ -400,7 +405,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return Json(new { success = true, message = "کاربر با موفقیت به‌روزرسانی شد" });
+                    return Json(new { success = true, message = string.IsNullOrEmpty(model.Password) ? "اطلاعات کاربر ذخیره شد." : "رمز موقت ثبت شد. کاربر در ورود بعدی رمز تازه تعیین می‌کند." });
                 }
                 else
                 {
@@ -567,12 +572,14 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
             var response = await _client.PostAsJsonAsync("Auth/ChangePassword", model);
             if (response.IsSuccessStatusCode)
             {
-                return Json(new { success = true, message = "رمز عبور با موفقیت تغییر کرد." });
+                HttpContext.Session.Clear();
+                await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                TempData["SuccessLogoutMessage"] = "رمز عبور تغییر کرد. با رمز تازه وارد شوید.";
+                return Json(new { success = true, redirectUrl = Url.Action("Login"), message = "رمز عبور تغییر کرد." });
             }
 
             var error = await response.Content.ReadAsStringAsync();
-            var errorObj = JsonConvert.DeserializeObject<dynamic>(error);
-            return Json(new { success = false, message = "خطا در تغییر رمز عبور." });
+            return Json(new { success = false, message = ApiFailureMessage(response.StatusCode, error, "خطا در تغییر رمز عبور.") });
         }
 
         [HttpGet]
@@ -593,6 +600,18 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
                 return RedirectToAction("Login");
             }
 
+            var token = HttpContext.Session.GetString("JwtToken");
+            if (!string.IsNullOrEmpty(token))
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "Auth/GetCurrentUser");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                using var response = await _client.SendAsync(request);
+                if (response.IsSuccessStatusCode)
+                {
+                    var details = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                    if (details.TryGetProperty("passwordDaysLeft", out var days)) ViewBag.PasswordDaysLeft = days.GetInt32();
+                }
+            }
             return View(userInfo);
         }
 
@@ -685,10 +704,9 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
             if (string.IsNullOrWhiteSpace(model.ResetToken) ||
                 string.IsNullOrWhiteSpace(model.NewPassword) ||
-                model.NewPassword != model.ConfirmNewPassword ||
-                !IsStrongPassword(model.NewPassword))
+                model.NewPassword != model.ConfirmNewPassword)
             {
-                return Json(new { success = false, message = "رمز عبور باید حداقل ۸ کاراکتر و شامل حرف بزرگ، حرف کوچک، عدد و نویسه خاص باشد." });
+                return Json(new { success = false, message = "رمز جدید و تکرار آن را بررسی کنید." });
             }
 
             try
@@ -743,16 +761,6 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
         private static bool IsValidMobileNumber(string? mobileNumber)
             => !string.IsNullOrWhiteSpace(mobileNumber) && Regex.IsMatch(mobileNumber, "^09\\d{9}$");
 
-        private static bool IsStrongPassword(string? password)
-        {
-            if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
-                return false;
-
-            return password.Any(char.IsLower) &&
-                   password.Any(char.IsUpper) &&
-                   password.Any(char.IsDigit) &&
-                   password.Any(ch => !char.IsLetterOrDigit(ch));
-        }
 
         #region ServiceLogs
         [HttpGet]

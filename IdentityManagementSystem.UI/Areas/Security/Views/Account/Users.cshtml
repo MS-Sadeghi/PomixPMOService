@@ -88,7 +88,7 @@
                                 </td>
                                 <td>
                                     @if (!user.IsActive) { <span class="badge bg-secondary-transparent">غیرفعال</span> }
-                                    else if (user.LockedUntilUtc > DateTime.UtcNow) { <span class="badge bg-warning-transparent">قفل موقت</span> }
+                                    
                                     else { <span class="badge bg-success-transparent">فعال</span> }
                                     @if (user.MustChangePassword) { <span class="d-block small text-muted">تغییر رمز در ورود بعدی</span> }
                                 </td>

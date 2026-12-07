@@ -12,11 +12,11 @@ public sealed class AccountPolicy(IConfiguration config, IdentityManagementSyste
     private bool Admin(User u) => u.RoleId == 3 || u.Role?.RoleName == "ادمین";
 
     public string Guidance(User u) => string.Join(" ", rules.PasswordPolicies.GetPasswordPolicyMessages(Admin(u)).Messages);
-    public bool Expired(User u) => u.MustChangePassword || ExpiresAt(u) <= DateTime.UtcNow;
+    public bool Expired(User u) => u.ChangePasswordAtFirstLogin || ExpiresAt(u) <= DateTime.UtcNow;
     public DateTime ExpiresAt(User u)
     {
         var p = rules.PasswordPolicies.GetPasswordPolicies();
-        return (u.LastPasswordChangeUtc ?? u.PolicyStartUtc)
+        return (u.LastPasswordChangeDate ?? u.PolicyStartUtc)
             .AddDays(Admin(u) ? p.AdminPasswordChangeDuration : p.UserPasswordChangeDuration);
     }
 
@@ -32,28 +32,30 @@ public sealed class AccountPolicy(IConfiguration config, IdentityManagementSyste
         return false;
     }
 
-    public async Task Fail(User u)
+    public bool DisabledAfterFailures(User u) => !u.IsActive && rules.AccountPolicies.IsAccountLocked(u.AccessFailedCount);
+    public async Task<bool> Fail(User u)
     {
         var settings = rules.AccountPolicies.GetAccountPolicies();
         var now = DateTime.UtcNow;
-        var until = now.AddMinutes(settings.LockoutDurationInMinutes);
+        bool locked = false;
         var limit = settings.FailedLoginLimit;
         var stamp = Guid.NewGuid();
         await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
         var changed = await db.Users.Where(x => x.UserId == u.UserId && x.IsActive &&
             (x.LockedUntilUtc == null || x.LockedUntilUtc <= now))
             .ExecuteUpdateAsync(set => set
-                .SetProperty(x => x.LockedUntilUtc, x => x.FailedLoginAttempts + 1 >= limit ? until : x.LockedUntilUtc)
-                .SetProperty(x => x.SecurityStamp, x => x.FailedLoginAttempts + 1 >= limit ? stamp : x.SecurityStamp)
-                .SetProperty(x => x.FailedLoginAttempts, x => x.FailedLoginAttempts + 1 >= limit ? 0 : x.FailedLoginAttempts + 1));
+                .SetProperty(x => x.IsActive, x => x.AccessFailedCount + 1 < limit)
+                .SetProperty(x => x.SecurityStamp, x => x.AccessFailedCount + 1 >= limit ? stamp : x.SecurityStamp)
+                .SetProperty(x => x.AccessFailedCount, x => x.AccessFailedCount + 1 >= limit ? limit : x.AccessFailedCount + 1));
         if (changed > 0)
         {
-            var locked = await db.Users.AnyAsync(x => x.UserId == u.UserId && x.SecurityStamp == stamp);
+            locked = await db.Users.AnyAsync(x => x.UserId == u.UserId && x.SecurityStamp == stamp);
             db.Set<UserLog>().Add(new UserLog { UserId = u.UserId, Action = locked ? "ISMS_Lockout" : "Login_Failed",
                 ActionResult = false, LogLevel = "Warning" });
             await db.SaveChangesAsync();
         }
         if (tx != null) await tx.CommitAsync();
+        return locked;
     }
 
     public string? UsernameError(string name) =>
@@ -75,11 +77,11 @@ public sealed class AccountPolicy(IConfiguration config, IdentityManagementSyste
             return "این رمز اخیراً استفاده شده است.";
         u.PasswordHistory = JsonSerializer.Serialize(previous.Take(Math.Max(0, p.UniqueInHistoryCount - 1)));
         u.PasswordHash = hash;
-        u.LastPasswordChangeUtc = DateTime.UtcNow;
+        u.LastPasswordChangeDate = DateTime.UtcNow;
         u.SecurityStamp = Guid.NewGuid();
-        u.MustChangePassword = temporary;
+        u.ChangePasswordAtFirstLogin = temporary;
         u.LockedUntilUtc = null;
-        u.FailedLoginAttempts = 0;
+        u.AccessFailedCount = 0;
         return null;
     }
 }

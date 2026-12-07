@@ -5,7 +5,7 @@ namespace IdentityManagementSystem.API.Models.ViewModels
 {
     public class UserViewModel
     {
-        public DateTime? LockedUntilUtc { get; set; }
+        public int AccessFailedCount { get; set; }
         public bool MustChangePassword { get; set; }
 
         public long UserId { get; set; }

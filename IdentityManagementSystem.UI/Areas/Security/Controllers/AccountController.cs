@@ -103,6 +103,10 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    if ((int)response.StatusCode == 423)
+                    {
+                        return Json(new { success = false, message = "حساب به دلیل تلاش‌های ناموفق غیرفعال شده است. برای فعال‌سازی با فناوری اطلاعات تماس بگیرید." });
+                    }
                     if ((int)response.StatusCode is 428 or 409)
                     {
                         var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
@@ -110,7 +114,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
                     }
                     if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                     {
-                        return Json(new { success = false, message = "ورود انجام نشد. اطلاعات ورود را بررسی کنید. اگر چند بار تلاش کرده‌اید، پس از پایان قفل موقت دوباره وارد شوید." });
+                        return Json(new { success = false, message = "ورود انجام نشد. اطلاعات ورود را بررسی کنید." });
                     }
 
                     return Json(new { success = false, message = "ارتباط با سرور برقرار نشد. لطفاً بعداً دوباره تلاش کنید." });

@@ -22,6 +22,7 @@ namespace IdentityManagementSystem.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IdentityManagementSystemContext _context;
+        private const string LockMessage = "حساب به دلیل تلاش‌های ناموفق غیرفعال شده است. برای فعال‌سازی با فناوری اطلاعات تماس بگیرید.";
         private readonly AccountPolicy _policy;
         private readonly TokenService _tokenService;
         private readonly IMemoryCache _memoryCache;
@@ -58,11 +59,12 @@ namespace IdentityManagementSystem.API.Controllers
                 .Include(u => u.Role)
                 .FirstOrDefaultAsync(u => u.Username == loginViewModel.Username);
 
+            if (user != null && _policy.DisabledAfterFailures(user)) return StatusCode(423, new { message = LockMessage });
             if (user == null || !await _policy.Available(user))
                 return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
             if (!BCrypt.Net.BCrypt.Verify(loginViewModel.Password, user.PasswordHash))
             {
-                await _policy.Fail(user);
+                if (await _policy.Fail(user)) return StatusCode(423, new { message = LockMessage });
                 return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
             }
             if (_policy.Expired(user))
@@ -75,7 +77,7 @@ namespace IdentityManagementSystem.API.Controllers
                 await LogAction(user.UserId, "ISMS_Renewal", user.Username, "Password renewed");
                 return StatusCode(409, new { message = "رمز تغییر کرد. با رمز تازه وارد شوید." });
             }
-            user.FailedLoginAttempts = 0;
+            user.AccessFailedCount = 0;
             user.LockedUntilUtc = null;
             // بروزرسانی آخرین ورود 
             user.LastLogin = DateTime.UtcNow;
@@ -282,8 +284,8 @@ namespace IdentityManagementSystem.API.Controllers
                     RoleId = u.RoleId,
                     CreatedAt = u.CreatedAt,
                     LastLogin = u.LastLogin,
-                    LockedUntilUtc = u.LockedUntilUtc,
-                    MustChangePassword = u.MustChangePassword,
+                    AccessFailedCount = u.AccessFailedCount,
+                    MustChangePassword = u.ChangePasswordAtFirstLogin,
                     IsActive = u.IsActive,          //  اضافه شد تا وضعیت فعال/غیرفعال هم برگرده
                     MobileNumber = u.MobileNumber   //  اضافه شد برای نمایش شماره موبایل
                 })
@@ -333,7 +335,7 @@ namespace IdentityManagementSystem.API.Controllers
             {
                 user.RoleId = model.RoleId.Value;
                 user.SecurityStamp = Guid.NewGuid();
-                user.MustChangePassword = true;
+                user.ChangePasswordAtFirstLogin = true;
             }
 
             // اگر رمز جدید فرستاده شده بود، بروزرسانی کن
@@ -385,7 +387,7 @@ namespace IdentityManagementSystem.API.Controllers
             user.PolicyStartUtc = DateTime.UtcNow;
             user.SecurityStamp = Guid.NewGuid();
             user.LockedUntilUtc = null;
-            user.FailedLoginAttempts = 0;
+            user.AccessFailedCount = 0;
             await _context.SaveChangesAsync();
             await LogAction(user.UserId, "RestoreUser", user.Username, "User restored");
 

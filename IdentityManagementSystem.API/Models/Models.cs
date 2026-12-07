@@ -24,10 +24,10 @@ namespace IdentityManagementSystem.API.Models
         public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? LastLogin { get; set; }
         public DateTime PolicyStartUtc { get; set; } = DateTime.UtcNow;
-        public DateTime? LastPasswordChangeUtc { get; set; }
+        public DateTime? LastPasswordChangeDate { get; set; }
         public DateTime? LockedUntilUtc { get; set; }
-        public int FailedLoginAttempts { get; set; }
-        public bool MustChangePassword { get; set; }
+        public int AccessFailedCount { get; set; }
+        public bool ChangePasswordAtFirstLogin { get; set; }
         [System.Text.Json.Serialization.JsonIgnore] public string PasswordHistory { get; set; } = "[]";
         [System.Text.Json.Serialization.JsonIgnore] public Guid SecurityStamp { get; set; } = Guid.NewGuid();
         [Timestamp] public byte[] AccountVersion { get; set; } = null!;

@@ -96,6 +96,15 @@
                                         <button class="btn btn-primary-light btn-icon btn-sm btn-edit" data-id="@user.UserId" data-bs-placement="top" data-bs-toggle="tooltip" title="ویرایش">
                                             <i class="ti ti-edit"></i>
                                         </button>
+                                        @if (ViewData["CanResetUsers"] is true && Context.Session.GetString("UserId") != user.UserId.ToString())
+                                        {
+                                            <form asp-action="ResetUser" asp-route-id="@user.UserId" method="post" class="d-inline reset-user-form">
+                                                <button type="submit" class="btn btn-warning-light btn-icon btn-sm" data-bs-placement="top" data-bs-toggle="tooltip"
+                                                        title="Reset User" aria-label="Reset User">
+                                                    <i class="ti ti-rotate" aria-hidden="true"></i>
+                                                </button>
+                                            </form>
+                                        }
                                         <button class="btn btn-danger-light btn-icon btn-sm btn-delete" data-id="@user.UserId" data-bs-placement="top" data-bs-toggle="tooltip" title="حذف">
                                             <i class="ti ti-trash"></i>
                                         </button>
@@ -176,7 +185,7 @@
                                 <span class="input-group-text toggle-password-icon" style="cursor:pointer;">
                                     <i class="ti ti-eye"></i>
                                 </span>
-                                <input class="form-control toggle-password-input" type="password" id="Password" name="Password" placeholder="رمز عبور" autocomplete="new-password" required minlength="10">
+                                <input class="form-control toggle-password-input" type="password" id="Password" name="Password" placeholder="رمز عبور" autocomplete="new-password" required minlength="8">
                             </div>
                             <div class="valid-feedback">معتبر است!</div>
                             <div class="invalid-feedback">رمز موقت باید با قواعد نقش کاربر سازگار باشد.</div>
@@ -261,7 +270,7 @@
                                 <span class="input-group-text toggle-password-icon" style="cursor:pointer;">
                                     <i class="ti ti-eye"></i>
                                 </span>
-                                <input class="form-control toggle-password-input" type="password" id="editPassword" name="Password" minlength="10">
+                                <input class="form-control toggle-password-input" type="password" id="editPassword" name="Password" minlength="8">
                             </div>
                         </div>
                         <div class="col-xl-6 mb-3">
@@ -292,6 +301,29 @@
         addModal = new bootstrap.Modal(document.getElementById('addUserModal'));
         editModal = new bootstrap.Modal(document.getElementById('editUserModal'));
 
+        document.querySelectorAll('.reset-user-form').forEach(form => {
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (!window.confirm('قفل حساب برداشته می‌شود، رمز به مقدار پیش‌فرض برمی‌گردد، کاربر در اولین ورود باید رمز را تغییر دهد و نشست‌های فعال بسته می‌شوند. ادامه می‌دهید؟')) return;
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) {
+                        accountToast(result.message || 'بازنشانی حساب انجام نشد.', false);
+                        return;
+                    }
+                    sessionStorage.setItem('accesscontrol.userNotice', result.message);
+                    location.reload();
+                } catch {
+                    accountToast('پاسخ بازنشانی دریافت نشد.', false);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        });
+
         document.querySelectorAll('.toggle-password-icon').forEach(function (el) {
             el.addEventListener('click', function () {
                 var input = this.closest('.input-group').querySelector('.toggle-password-input');
@@ -314,10 +346,10 @@
             const hint = input.closest('.col-xl-6').querySelector('.form-text');
             function updateGuidance() {
                 const admin = select.value === '3' || select.selectedOptions[0]?.textContent.trim() === 'ادمین';
-                input.minLength = admin ? 13 : 10;
+                input.minLength = admin ? 13 : 8;
                 hint.textContent = admin
-                    ? 'رمز مدیر حداقل ۱۳ نویسه، با حرف بزرگ، حرف کوچک و دو نویسهٔ ویژه است. از پنج رمز اخیر استفاده نکنید.'
-                    : 'رمز کاربر حداقل ۱۰ نویسه، با حرف بزرگ، حرف کوچک و دو نویسهٔ ویژه است. از پنج رمز اخیر استفاده نکنید.';
+                    ? 'رمز مدیر حداقل ۱۳ نویسه، با حرف بزرگ، حرف کوچک، عدد و دو نویسهٔ ویژه است. از رمز فعلی یا پنج رمز قبلی استفاده نکنید.'
+                    : 'رمز کاربر حداقل ۸ نویسه، با حرف بزرگ، حرف کوچک، عدد و دو نویسهٔ ویژه است. از رمز فعلی یا پنج رمز قبلی استفاده نکنید.';
             }
             select.addEventListener('change', updateGuidance);
             select.closest('.modal').addEventListener('show.bs.modal', updateGuidance);

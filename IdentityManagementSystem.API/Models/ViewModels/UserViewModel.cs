@@ -51,6 +51,7 @@ namespace IdentityManagementSystem.API.Models.ViewModels
     public class LoginViewModel
     {
         public string? NewPassword { get; set; }
+        public string? LoginCode { get; set; }
         public string? Confirmation { get; set; }
         [Required]
         [StringLength(50)]

@@ -103,18 +103,22 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    if ((int)response.StatusCode == 423)
-                    {
-                        return Json(new { success = false, message = "حساب به دلیل تلاش‌های ناموفق غیرفعال شده است. برای فعال‌سازی با فناوری اطلاعات تماس بگیرید." });
-                    }
-                    if ((int)response.StatusCode is 428 or 409)
+                    if ((int)response.StatusCode is 412 or 423 or 428 or 409)
                     {
                         var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-                        return Json(new { success = false, renew = (int)response.StatusCode == 428, renewed = (int)response.StatusCode == 409, message = body.GetProperty("message").GetString() });
+                        return Json(new
+                        {
+                            success = false,
+                            otp = (int)response.StatusCode == 412,
+                            renew = (int)response.StatusCode == 428,
+                            renewed = (int)response.StatusCode == 409,
+                            message = body.GetProperty("message").GetString(),
+                            guidance = body.TryGetProperty("guidance", out var guidance) ? (System.Text.Json.JsonElement?)guidance : null
+                        });
                     }
                     if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                     {
-                        return Json(new { success = false, message = "ورود انجام نشد. اطلاعات ورود را بررسی کنید." });
+                        return Json(new { success = false, otp = false, renew = false, message = "نام کاربری یا رمز عبور اشتباه است." });
                     }
 
                     return Json(new { success = false, message = "ارتباط با سرور برقرار نشد. لطفاً بعداً دوباره تلاش کنید." });
@@ -259,6 +263,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
                 if (response.IsSuccessStatusCode)
                 {
                     var users = await response.Content.ReadFromJsonAsync<List<UserViewModel>>();
+                    ViewData["CanResetUsers"] = true;
                     return View(users ?? new List<UserViewModel>());
                 }
                 else
@@ -326,6 +331,27 @@ namespace IdentityManagementSystem.UI.Areas.Security.Controllers
             {
                 return Json(new { success = false, message = "خطای غیرمنتظره‌ای رخ داد. لطفاً بعداً دوباره تلاش کنید." });
             }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> ResetUser(long id)
+        {
+            if (!IsAdmin())
+                return Forbid();
+            var token = HttpContext.Session.GetString("JwtToken");
+            if (string.IsNullOrEmpty(token))
+                return Unauthorized();
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"Auth/ResetUser/{id}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await _client.SendAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+            if (!response.IsSuccessStatusCode)
+                return Json(new { success = false, message = ApiFailureMessage(response.StatusCode, body, "بازنشانی حساب انجام نشد.") });
+
+            return Content(body, "application/json");
         }
 
         [HttpGet]

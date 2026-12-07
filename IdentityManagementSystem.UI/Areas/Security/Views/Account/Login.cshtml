@@ -5,6 +5,7 @@
     ViewData["Title"] = "ورود به سامانه";
     Layout = "~/Areas/Security/Views/Shared/_LayoutAuth.cshtml";
 }
+@section Styles {
 <style>
     .login-container {
         display: flex;
@@ -114,6 +115,19 @@
         border-radius: 0 10px 10px 0 !important;
         border: 1px solid #e2e8f0 !important;
         background: #f8fafc !important;
+    }
+
+    .login-card.password-renewal {
+        height: auto;
+    }
+
+    #renew-password .form-control {
+        border-radius: 0 !important;
+    }
+
+    #renew-password .password-visibility {
+        border-radius: 10px 0 0 10px !important;
+        color: #64748b;
     }
 
     .btn-primary {
@@ -257,6 +271,7 @@
         }
     }
 </style>
+}
 
 <div class="login-container">
     <div class="official-header">
@@ -265,7 +280,7 @@
         <span class="badge-line"></span>
     </div>
 
-    <div class="login-card">
+    <div class="login-card" id="loginCard">
         <div class="login-right">
             @if (!string.IsNullOrEmpty(ViewBag.ErrorMessage))
             {
@@ -276,6 +291,7 @@
                 @Html.AntiForgeryToken()
                 <div asp-validation-summary="ModelOnly" class="text-danger d-none"></div>
 
+                <div id="login-credentials" class="clearfix">
                 <div class="form-group mb-3">
                     <div class="input-group mt-3">
                         <span class="input-group-text"><i class="ti ti-user text-muted"></i></span>
@@ -289,19 +305,41 @@
                         <span class="input-group-text"><i class="ti ti-lock text-muted"></i></span>
                         <input asp-for="Password" type="password" class="form-control" placeholder="رمز عبور" autocomplete="current-password" required />
                     </div>
-                    <div id="renew-password" class="border rounded p-3 mt-3" hidden>
-                        <strong>تعیین رمز تازه</strong>
-                        <p class="mb-2">برای ادامهٔ ورود، رمز موقت یا منقضی‌شده را تغییر دهید.</p>
-                        <div id="renew-feedback" class="small mb-2" aria-live="polite"></div>
-                        <partial name="_PasswordGuidance" />
-                        <label for="NewPassword">رمز جدید</label><input id="NewPassword" name="NewPassword" type="password" autocomplete="new-password" class="form-control" />
-                        <label for="Confirmation">تکرار رمز جدید</label><input id="Confirmation" name="Confirmation" type="password" autocomplete="new-password" class="form-control" />
+                    <div id="login-otp" class="mt-3" hidden>
+                        <label for="LoginCode">کد تأیید پیامکی</label>
+                        <input id="LoginCode" name="LoginCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="form-control" />
                     </div>
                     <span asp-validation-for="Password" class="text-danger d-block mt-1"></span>
                     <a class="float-end link-danger fw-medium fs-12 mt-1"
                        asp-area="Security" asp-controller="Account" asp-action="ForgotPassword">
                         رمز عبور را فراموش کرده‌اید؟
                     </a>
+                </div>
+                </div>
+
+                <div id="renew-password" hidden aria-labelledby="renew-title">
+                    <h1 id="renew-title" class="h5 fw-bold mb-3">تغییر اجباری رمز عبور</h1>
+                    <ul id="renew-guidance" class="small text-muted mb-3"></ul>
+                    <div id="renew-feedback" class="alert alert-danger" role="alert" hidden></div>
+
+                    <div class="mb-3">
+                        <label for="NewPassword" class="form-label">رمز جدید</label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="ti ti-key text-muted" aria-hidden="true"></i></span>
+                            <input id="NewPassword" name="NewPassword" type="password" autocomplete="new-password" class="form-control" />
+                            <button type="button" class="input-group-text password-visibility" aria-controls="NewPassword"
+                                    aria-label="نمایش رمز" title="نمایش رمز"><i class="ti ti-eye" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="Confirmation" class="form-label">تأیید رمز جدید</label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="ti ti-key text-muted" aria-hidden="true"></i></span>
+                            <input id="Confirmation" name="Confirmation" type="password" autocomplete="new-password" class="form-control" />
+                            <button type="button" class="input-group-text password-visibility" aria-controls="Confirmation"
+                                    aria-label="نمایش رمز" title="نمایش رمز"><i class="ti ti-eye" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="securitySection" class="form-group text-start mt-2" style="direction:rtl;">
@@ -325,7 +363,7 @@
                                  asp-refresh-button-class="ti ti-refresh btn captcha-refresh" />
                 </div>
 
-                <div class="form-check mt-3 mb-0">
+                <div id="login-remember" class="form-check mt-3 mb-0">
                     <input class="form-check-input" id="defaultCheck1" type="checkbox">
                     <label class="form-check-label fs-13" for="defaultCheck1">مرا به خاطر بسپار</label>
                 </div>
@@ -335,6 +373,9 @@
                         <span id="loginText">ورود</span>
                         <span id="loginSpinner" class="spinner-border spinner-border-sm ms-2 d-none"></span>
                     </button>
+                </div>
+                <div id="renew-back" class="text-center mt-3" hidden>
+                    <a asp-area="Security" asp-controller="Account" asp-action="Login">بازگشت به ورود</a>
                 </div>
             </form>
 
@@ -396,34 +437,86 @@
                 style: { background: isSuccess ? "#22c55e" : "#ef4444" }
             }).showToast();
         }
+        const renewPanel = document.getElementById('renew-password');
+        const renewFeedback = document.getElementById('renew-feedback');
+        const renewGuidance = document.getElementById('renew-guidance');
+        const passwordFields = renewPanel.querySelectorAll('input');
+
+        function showRenewalError(message) {
+            renewFeedback.textContent = message || '';
+            renewFeedback.hidden = !message;
+        }
+
+        function setRenewalMode(active) {
+            renewPanel.hidden = !active;
+            document.getElementById('loginCard').classList.toggle('password-renewal', active);
+            document.getElementById('login-credentials').hidden = active;
+            document.getElementById('login-remember').hidden = active;
+            document.getElementById('renew-back').hidden = !active;
+            document.getElementById('loginText').textContent = active ? 'ثبت رمز جدید' : 'ورود';
+            passwordFields.forEach(input => {
+                input.required = active;
+                if (!active) input.value = '';
+            });
+        }
+
+        renewPanel.querySelectorAll('.password-visibility').forEach(button => {
+            button.addEventListener('click', () => {
+                const input = document.getElementById(button.getAttribute('aria-controls'));
+                const visible = input.type === 'password';
+                input.type = visible ? 'text' : 'password';
+                const label = visible ? 'مخفی‌کردن رمز' : 'نمایش رمز';
+                button.title = label;
+                button.setAttribute('aria-label', label);
+                button.querySelector('i').className = visible ? 'ti ti-eye-off' : 'ti ti-eye';
+            });
+        });
+
         $('#loginForm').submit(function (e) {
             e.preventDefault();
+            const renewing = !renewPanel.hidden;
             const btn = $("#loginBtn"), spinner = $("#loginSpinner"), text = $("#loginText");
-            btn.prop("disabled", true); spinner.removeClass("d-none"); text.text("در حال ورود...");
+            btn.prop("disabled", true); spinner.removeClass("d-none");
+            text.text(renewing ? "در حال ثبت رمز..." : "در حال ورود...");
             $.ajax({
                 url: '/Security/Account/Login', type: 'POST', data: $(this).serialize(),
                 success: function (res) {
                     if (res.success) { text.text("ورود موفق"); window.location.href = res.redirectUrl; }
                     else {
-                        spinner.addClass("d-none"); text.text("ورود"); btn.prop("disabled", false);
-                        if (res.renew !== undefined) {
-                            $("#renew-password").prop("hidden", !res.renew);
-                            if (res.renew) {
-                                $("#renew-feedback").text(res.message);
-                                text.text("ثبت رمز تازه");
-                                $("#NewPassword").trigger("focus");
-                            } else {
-                                $("#Password,#NewPassword,#Confirmation").val("");
-                                $("#Password").trigger("focus");
-                            }
+                        spinner.addClass("d-none"); btn.prop("disabled", false);
+                        setRenewalMode(res.renew ?? renewing);
+                        if (res.otp) {
+                            $("#login-otp").prop("hidden", false);
+                            $("#LoginCode").val("").trigger("focus");
+                        } else if (res.otp === false && !res.renew) {
+                            $("#login-otp").prop("hidden", true);
+                            $("#LoginCode").val("");
                         }
-                        showToast(res.message || "خطا در ورود", res.renewed === true);
+                        if (res.renew) {
+                            renewGuidance.replaceChildren(...(res.guidance ?? []).map(line => {
+                                const item = document.createElement('li');
+                                item.textContent = line;
+                                return item;
+                            }));
+                            if (!renewing) $("#NewPassword").trigger("focus");
+                        }
+                        if (!renewPanel.hidden) {
+                            showRenewalError(renewing ? res.message : null);
+                        } else {
+                            showRenewalError(null);
+                            if (res.renewed || (renewing && !res.otp)) {
+                                $("#Password").val("").trigger("focus");
+                            }
+                            showToast(res.message || "خطا در ورود", res.renewed === true);
+                        }
                         $('.captcha-refresh').click(); $('.captchaInput').val('');
                     }
                 },
                 error: function () {
-                    spinner.addClass("d-none"); text.text("ورود"); btn.prop("disabled", false);
-                    showToast("خطای سرور", false);
+                    spinner.addClass("d-none"); btn.prop("disabled", false);
+                    setRenewalMode(renewing);
+                    if (renewing) showRenewalError("خطای سرور");
+                    else showToast("خطای سرور", false);
                     $('.captcha-refresh').click(); $('.captchaInput').val('');
                 }
             });

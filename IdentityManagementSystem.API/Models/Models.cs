@@ -22,12 +22,13 @@ namespace IdentityManagementSystem.API.Models
 
 
         public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;
-        public DateTime? LastLogin { get; set; }
+        [Column("LastLoginDate")] public DateTime? LastLogin { get; set; }
         public DateTime PolicyStartUtc { get; set; } = DateTime.UtcNow;
         public DateTime? LastPasswordChangeDate { get; set; }
-        public DateTime? LockedUntilUtc { get; set; }
+        [Column("PasswordLockedUntil", TypeName = "datetime2(3)")] public DateTime? LockedUntilUtc { get; set; }
         public int AccessFailedCount { get; set; }
         public bool ChangePasswordAtFirstLogin { get; set; }
+        public bool RequireLoginOtp { get; set; }
         [System.Text.Json.Serialization.JsonIgnore] public string PasswordHistory { get; set; } = "[]";
         [System.Text.Json.Serialization.JsonIgnore] public Guid SecurityStamp { get; set; } = Guid.NewGuid();
         [Timestamp] public byte[] AccountVersion { get; set; } = null!;

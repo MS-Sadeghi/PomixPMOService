@@ -61,7 +61,7 @@ builder.Services.AddAuthentication(options =>
                 !Guid.TryParse(principal.FindFirst("account_stamp")?.Value, out var stamp) ||
                 await db.Users.Include(u => u.Role).SingleOrDefaultAsync(u => u.UserId == id) is not { } account ||
                 account.SecurityStamp != stamp || !await policy.Available(account) ||
-                (principal.FindFirst("auth_method")?.Value != "sso" && policy.Expired(account)))
+                policy.Expired(account) || (account.RequireLoginOtp && principal.FindFirst("auth_method")?.Value == "sso"))
                 ctx.Fail("Account session expired.");
         }
     };

@@ -34,7 +34,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Models
         public string Username { get; set; }
 
         [Required(ErrorMessage = "رمز عبور الزامی است")]
-        [MinLength(10, ErrorMessage = "رمز عبور باید حداقل ۱۰ نویسه باشد")]
+        [MinLength(8, ErrorMessage = "رمز عبور باید حداقل ۸ نویسه باشد")]
         public string Password { get; set; }
 
         [Required(ErrorMessage = "تأیید رمز عبور الزامی است")]
@@ -53,6 +53,7 @@ namespace IdentityManagementSystem.UI.Areas.Security.Models
     public class LoginViewModel
     {
         public string? NewPassword { get; set; }
+        public string? LoginCode { get; set; }
         public string? Confirmation { get; set; }
         [Required(ErrorMessage = "فیلد {0} الزامی است")]
         [Display(Name = "نام کاربری")]

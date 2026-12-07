@@ -28,6 +28,53 @@ IF COL_LENGTH('Sec.Users','MustChangePassword') IS NOT NULL AND COL_LENGTH('Sec.
     EXEC sys.sp_rename N'Sec.Users.MustChangePassword', N'ChangePasswordAtFirstLogin', N'COLUMN';
 IF COL_LENGTH('Sec.Users','MustChangePassword') IS NOT NULL OR COL_LENGTH('Sec.Users','ChangePasswordAtFirstLogin') IS NULL
     THROW 51000,'Unexpected account schema for ChangePasswordAtFirstLogin',1;
-EXEC(N'UPDATE Sec.Users SET IsActive=0, AccessFailedCount=5, SecurityStamp=NEWID() WHERE LockedUntilUtc>SYSUTCDATETIME();
-        UPDATE Sec.Users SET LockedUntilUtc=NULL WHERE LockedUntilUtc IS NOT NULL;');
+IF COL_LENGTH('Sec.Users','LastLogin') IS NOT NULL AND COL_LENGTH('Sec.Users','LastLoginDate') IS NULL
+    EXEC sys.sp_rename N'Sec.Users.LastLogin', N'LastLoginDate', N'COLUMN';
+IF COL_LENGTH('Sec.Users','LockedUntilUtc') IS NOT NULL AND COL_LENGTH('Sec.Users','PasswordLockedUntil') IS NULL
+    EXEC sys.sp_rename N'Sec.Users.LockedUntilUtc', N'PasswordLockedUntil', N'COLUMN';
+IF COL_LENGTH('Sec.Users','LastLoginDate') IS NULL OR COL_LENGTH('Sec.Users','PasswordLockedUntil') IS NULL
+    THROW 51000,'Missing ISMS login or lockout columns',1;
+IF COL_LENGTH('Sec.Users','RequireLoginOtp') IS NULL
+    ALTER TABLE Sec.Users ADD RequireLoginOtp bit NOT NULL CONSTRAINT DF_Users_RequireLoginOtp DEFAULT 0;
+EXEC(N'ALTER TABLE Sec.Users ALTER COLUMN PasswordLockedUntil datetime2(3) NULL;
+       UPDATE Sec.Users SET IsActive=0, AccessFailedCount=5, SecurityStamp=NEWID()
+       WHERE IsActive=1 AND PasswordLockedUntil>SYSUTCDATETIME();');
 COMMIT;
+GO
+CREATE OR ALTER PROCEDURE [Sec].[ResetUsersDueToISMS]
+    @UserId bigint,
+    @ExpectedRowVersion binary(8),
+    @PasswordHash nvarchar(500),
+    @PasswordHistory nvarchar(max),
+    @Now datetime2,
+    @Updated bit OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    SET @Updated = 0;
+    BEGIN TRANSACTION;
+
+    UPDATE Sec.Users
+    SET IsActive = 1,
+        AccessFailedCount = 0,
+        PasswordLockedUntil = NULL,
+        PolicyStartUtc = @Now,
+        LastPasswordChangeDate = @Now,
+        PasswordHash = @PasswordHash,
+        PasswordHistory = @PasswordHistory,
+        ChangePasswordAtFirstLogin = 1,
+        SecurityStamp = NEWID()
+    WHERE UserId = @UserId AND AccountVersion = @ExpectedRowVersion;
+
+    IF @@ROWCOUNT = 1
+    BEGIN
+        UPDATE Sec.RefreshTokens SET IsRevoked = 1
+        WHERE UserId = @UserId AND IsRevoked = 0;
+
+        SET @Updated = 1;
+    END;
+
+    COMMIT TRANSACTION;
+END;
+GO

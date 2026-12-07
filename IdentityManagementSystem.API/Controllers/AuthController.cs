@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Data.SqlClient;
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Security.Claims;
@@ -22,7 +24,9 @@ namespace IdentityManagementSystem.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IdentityManagementSystemContext _context;
-        private const string LockMessage = "حساب به دلیل تلاش‌های ناموفق غیرفعال شده است. برای فعال‌سازی با فناوری اطلاعات تماس بگیرید.";
+        private const string LockMessage = "5 بار تلاش ناموفق. حساب شما قفل شد لطفا با پشتیبانی فاوا تماس بگیرید.";
+        private const string InvalidCredentialsMessage = "نام کاربری یا رمز عبور اشتباه است.";
+        private static readonly object LoginOtpCreationLock = new();
         private readonly AccountPolicy _policy;
         private readonly TokenService _tokenService;
         private readonly IMemoryCache _memoryCache;
@@ -61,27 +65,72 @@ namespace IdentityManagementSystem.API.Controllers
 
             if (user != null && _policy.DisabledAfterFailures(user)) return StatusCode(423, new { message = LockMessage });
             if (user == null || !await _policy.Available(user))
-                return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
+                return Unauthorized(new { message = InvalidCredentialsMessage });
             if (!BCrypt.Net.BCrypt.Verify(loginViewModel.Password, user.PasswordHash))
             {
                 if (await _policy.Fail(user)) return StatusCode(423, new { message = LockMessage });
-                return Unauthorized(new { message = "اطلاعات ورود نامعتبر است." });
+                return Unauthorized(new { message = InvalidCredentialsMessage });
+            }
+            LoginOtpChallenge? challenge = null;
+            string? challengeKey = null;
+            if (user.RequireLoginOtp)
+            {
+                if (!IsValidMobileNumber(user.MobileNumber))
+                    return StatusCode(412, new { message = "شماره همراه حساب برای ورود دومرحله‌ای معتبر نیست. با پشتیبانی تماس بگیرید." });
+
+                challengeKey = $"login-otp:{user.UserId}:{user.SecurityStamp}";
+                string? code = null;
+                lock (LoginOtpCreationLock)
+                {
+                    if (!_memoryCache.TryGetValue<LoginOtpChallenge>(challengeKey, out challenge) || challenge == null)
+                    {
+                        code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+                        challenge = new LoginOtpChallenge(BCrypt.Net.BCrypt.HashPassword(code));
+                        _memoryCache.Set(challengeKey, challenge, TimeSpan.FromMinutes(5));
+                    }
+                }
+                if (code != null)
+                {
+                    QueueAccountSms(new SendSmsViewModel
+                    {
+                        Mobile = user.MobileNumber!,
+                        Text = $"کد تأیید ورود سامانه گزارش‌گیری ترددها: {code}\nاعتبار: ۵ دقیقه",
+                        LogText = "ارسال کد تأیید ورود",
+                        Area = "Security", Controller = "Account", Action = "Login", UserId = user.UserId
+                    }, user.UserId, user.Username, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                        Request.Headers.UserAgent.ToString());
+                    return StatusCode(412, new { message = "کد تأیید پیامک‌شده را وارد کنید." });
+                }
+
+                lock (challenge)
+                {
+                    if (challenge.Used || challenge.FailedAttempts >= 5)
+                        return StatusCode(412, new { message = "برای دریافت کد تازه، پس از پایان اعتبار کد فعلی دوباره وارد شوید." });
+                    if (!Regex.IsMatch(loginViewModel.LoginCode ?? "", "^[0-9]{6}$") ||
+                        !BCrypt.Net.BCrypt.Verify(loginViewModel.LoginCode!, challenge.CodeHash))
+                    {
+                        if (!string.IsNullOrEmpty(loginViewModel.LoginCode)) challenge.FailedAttempts++;
+                        return StatusCode(412, new { message = "کد تأیید پیامکی را بررسی کنید." });
+                    }
+                }
             }
             if (_policy.Expired(user))
             {
-                if (loginViewModel.NewPassword == null || loginViewModel.NewPassword != loginViewModel.Confirmation)
-                    return StatusCode(428, new { message = "رمز تازه و تکرار آن را وارد کنید. " + _policy.Guidance(user) });
+                if (string.IsNullOrWhiteSpace(loginViewModel.NewPassword) || loginViewModel.NewPassword != loginViewModel.Confirmation)
+                    return StatusCode(428, new { message = "رمز جدید و تأیید آن را یکسان وارد کنید.", guidance = _policy.PasswordRenewalGuidance() });
                 var error = await _policy.SetPassword(user, loginViewModel.NewPassword, false);
-                if (error != null) return StatusCode(428, new { message = error });
-                await _context.SaveChangesAsync();
+                if (error != null) return StatusCode(428, new { message = error, guidance = _policy.PasswordRenewalGuidance() });
+                if (!ConsumeLoginChallenge(challenge, challengeKey)) return Unauthorized();
+                if (await SaveLoginChanges(user.UserId) is { } conflict) return conflict;
                 await LogAction(user.UserId, "ISMS_Renewal", user.Username, "Password renewed");
                 return StatusCode(409, new { message = "رمز تغییر کرد. با رمز تازه وارد شوید." });
             }
+            if (!ConsumeLoginChallenge(challenge, challengeKey)) return Unauthorized();
             user.AccessFailedCount = 0;
             user.LockedUntilUtc = null;
             // بروزرسانی آخرین ورود 
             user.LastLogin = DateTime.UtcNow;
-            await _context.SaveChangesAsync();
+            if (await SaveLoginChanges(user.UserId) is { } loginConflict) return loginConflict;
 
             // تولید توکن‌ها
             var tokens = await _tokenService.GenerateTokensAsync(user);
@@ -101,6 +150,34 @@ namespace IdentityManagementSystem.API.Controllers
                 },
                 Tokens = tokens // اضافه کردن توکن‌ها
             });
+        }
+
+        private async Task<IActionResult?> SaveLoginChanges(long userId)
+        {
+            try
+            {
+                await _context.SaveChangesAsync();
+                return null;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                var latest = await _context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.UserId == userId);
+                if (latest != null && _policy.DisabledAfterFailures(latest))
+                    return StatusCode(423, new { message = LockMessage });
+                return Unauthorized(new { message = "وضعیت حساب تغییر کرده است. دوباره وارد شوید." });
+            }
+        }
+
+        private bool ConsumeLoginChallenge(LoginOtpChallenge? challenge, string? key)
+        {
+            if (challenge == null) return true;
+            lock (challenge)
+            {
+                if (challenge.Used || challenge.FailedAttempts >= 5) return false;
+                challenge.Used = true;
+                _memoryCache.Remove(key!);
+                return true;
+            }
         }
 
         /// <summary>
@@ -150,6 +227,10 @@ namespace IdentityManagementSystem.API.Controllers
 
             var user = matches[0];
             if (!await _policy.Available(user)) return Unauthorized();
+            if (_policy.Expired(user))
+                return StatusCode(428, new { message = "برای تغییر رمز عبور، از فرم ورود سامانه با رمز فعلی یا موقت وارد شوید." });
+            if (user.RequireLoginOtp)
+                return StatusCode(428, new { message = "برای ورود دومرحله‌ای از فرم ورود سامانه استفاده کنید." });
             user.LastLogin = DateTime.UtcNow;
             await _context.SaveChangesAsync();
             var tokens = await _tokenService.GenerateTokensAsync(user, true);
@@ -176,7 +257,7 @@ namespace IdentityManagementSystem.API.Controllers
 
             var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.UserId == refreshToken.UserId);
             if (user == null || !await _policy.Available(user) || user.SecurityStamp != refreshToken.SecurityStamp ||
-                (!refreshToken.IsSso && _policy.Expired(user))) return Unauthorized();
+                _policy.Expired(user) || (refreshToken.IsSso && user.RequireLoginOtp)) return Unauthorized();
 
             object value = await _tokenService.RevokeRefreshTokenAsync(model.RefreshToken);
             var newTokens = await _tokenService.GenerateTokensAsync(user, refreshToken.IsSso);
@@ -350,6 +431,40 @@ namespace IdentityManagementSystem.API.Controllers
             return Ok(new { success = true, message = "اطلاعات کاربر با موفقیت بروزرسانی شد." });
         }
 
+        [HttpPost("ResetUser/{id:long}")]
+        [Authorize(Policy = "AdminOnly")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> ResetUser(long id)
+        {
+            if (!long.TryParse(User.FindFirstValue("UserId"), out var actorId) || actorId <= 0 || actorId == id)
+                return Forbid();
+
+            var user = await _context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.UserId == id);
+            if (user == null)
+                return NotFound(new { message = "کاربر یافت نشد." });
+            _policy.SetDefaultResetPassword(user);
+
+            var updated = new SqlParameter("@Updated", SqlDbType.Bit) { Direction = ParameterDirection.Output };
+            await _context.Database.ExecuteSqlRawAsync(
+                "EXEC Sec.ResetUsersDueToISMS @UserId, @ExpectedRowVersion, @PasswordHash, @PasswordHistory, @Now, @Updated OUTPUT",
+                new SqlParameter("@UserId", SqlDbType.BigInt) { Value = id },
+                new SqlParameter("@ExpectedRowVersion", SqlDbType.Binary, 8) { Value = user.AccountVersion },
+                new SqlParameter("@PasswordHash", SqlDbType.NVarChar, 500) { Value = user.PasswordHash },
+                new SqlParameter("@PasswordHistory", SqlDbType.NVarChar, -1) { Value = user.PasswordHistory },
+                new SqlParameter("@Now", SqlDbType.DateTime2) { Value = user.LastPasswordChangeDate!.Value },
+                updated);
+
+            if (updated.Value is not true)
+                return Conflict(new { message = "وضعیت حساب تغییر کرده است. دوباره تلاش کنید." });
+
+            await LogAction(id, "ISMS_ResetUser", user.Username, $"Reset by user {actorId}");
+            return Ok(new
+            {
+                success = true,
+                message = $"حساب «{user.Username}» بازنشانی شد. رمز پیش‌فرض: {AccountPolicy.DefaultResetPassword} — کاربر باید در اولین ورود رمز جدیدی مطابق ISMS انتخاب کند."
+            });
+        }
+
         // 🔴 Soft Delete (غیرفعال کردن کاربر)
         [HttpDelete("SoftDeleteUser/{id}")]
         [HttpPost("SoftDeleteUser/{id}")]
@@ -382,6 +497,8 @@ namespace IdentityManagementSystem.API.Controllers
 
             if (user.IsActive)
                 return BadRequest("کاربر از قبل فعال است.");
+            if (_policy.DisabledAfterFailures(user))
+                return Conflict(new { message = "برای رفع قفل حساب از Reset User استفاده کنید." });
 
             user.IsActive = true;
             user.PolicyStartUtc = DateTime.UtcNow;
@@ -591,12 +708,13 @@ namespace IdentityManagementSystem.API.Controllers
                 _memoryCache.Set(cacheKey, new ForgotPasswordOtpState
                 {
                     UserId = user.UserId,
+                    SecurityStamp = user.SecurityStamp,
                     CodeHash = BCrypt.Net.BCrypt.HashPassword(code),
                     ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
                     FailedAttempts = 0
                 }, TimeSpan.FromMinutes(5));
 
-                QueueForgotPasswordSms(smsModel, user.UserId, user.Username, ipAddress, userAgent);
+                QueueAccountSms(smsModel, user.UserId, user.Username, ipAddress, userAgent);
                 QueueUserLog(user.UserId, "ForgotPassword_Code_Generated", user.Username, "Password reset code generated", ipAddress, userAgent);
             }
             else
@@ -618,6 +736,13 @@ namespace IdentityManagementSystem.API.Controllers
             if (!_memoryCache.TryGetValue<ForgotPasswordOtpState>(cacheKey, out var state) || state.ExpiresAt < DateTimeOffset.UtcNow)
                 return BadRequest(new { message = "کد تأیید نامعتبر یا منقضی شده است." });
 
+            var user = await _context.Users.FindAsync(state.UserId);
+            if (user == null || !user.IsActive || user.SecurityStamp != state.SecurityStamp)
+            {
+                _memoryCache.Remove(cacheKey);
+                return BadRequest(new { message = "کد تأیید نامعتبر یا منقضی شده است." });
+            }
+
             if (state.FailedAttempts >= 5)
             {
                 _memoryCache.Remove(cacheKey);
@@ -632,11 +757,11 @@ namespace IdentityManagementSystem.API.Controllers
             }
 
             var resetToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            _memoryCache.Set(BuildForgotPasswordResetKey(resetToken), state.UserId, TimeSpan.FromMinutes(10));
+            _memoryCache.Set(BuildForgotPasswordResetKey(resetToken),
+                new ForgotPasswordResetGrant(state.UserId, state.SecurityStamp), TimeSpan.FromMinutes(10));
             _memoryCache.Remove(cacheKey);
 
-            var user = await _context.Users.FindAsync(state.UserId);
-            await LogAction(state.UserId, "ForgotPassword_Code_Verified", user?.Username, "Password reset code verified");
+            await LogAction(state.UserId, "ForgotPassword_Code_Verified", user.Username, "Password reset code verified");
 
             return Ok(new { message = "کد تأیید شد.", resetToken });
         }
@@ -649,15 +774,23 @@ namespace IdentityManagementSystem.API.Controllers
                 return BadRequest(new { message = "رمز عبور جدید معتبر نیست یا با تأیید آن یکسان نیست." });
 
             var resetKey = BuildForgotPasswordResetKey(model.ResetToken);
-            if (!_memoryCache.TryGetValue<long>(resetKey, out var userId))
+            if (!_memoryCache.TryGetValue<ForgotPasswordResetGrant>(resetKey, out var grant) || grant == null)
                 return BadRequest(new { message = "نشست بازنشانی نامعتبر یا منقضی شده است." });
 
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+            var user = await _context.Users.FirstOrDefaultAsync(u =>
+                u.UserId == grant.UserId && u.IsActive && u.SecurityStamp == grant.SecurityStamp);
             if (user == null)
                 return BadRequest(new { message = "نشست بازنشانی نامعتبر یا منقضی شده است." });
 
             if (await _policy.SetPassword(user, model.NewPassword, false) is string error) return BadRequest(new { message = error });
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Conflict(new { message = "وضعیت حساب تغییر کرده است. دوباره کد تأیید بگیرید." });
+            }
             _memoryCache.Remove(resetKey);
 
             await LogAction(user.UserId, "ForgotPassword_Reset_Success", user.Username, "Password reset successfully");
@@ -748,7 +881,7 @@ namespace IdentityManagementSystem.API.Controllers
             }
         }
 
-        private void QueueForgotPasswordSms(SendSmsViewModel smsModel, long userId, string username, string? ipAddress, string userAgent)
+        private void QueueAccountSms(SendSmsViewModel smsModel, long userId, string username, string? ipAddress, string userAgent)
         {
             _ = Task.Run(async () =>
             {
@@ -764,8 +897,8 @@ namespace IdentityManagementSystem.API.Controllers
                         context.UserLogs.Add(new UserLog
                         {
                             UserId = userId,
-                            Action = "ForgotPassword_Code_Send_Failed",
-                            Description = $"Username={username}, Result=Password reset code SMS failed",
+                            Action = $"{smsModel.Action}_Code_Send_Failed",
+                            Description = $"Username={username}, Result=Verification code SMS failed",
                             ActionResult = false,
                             LogLevel = "ERROR",
                             ActionTime = DateTime.UtcNow,
@@ -777,7 +910,7 @@ namespace IdentityManagementSystem.API.Controllers
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Forgot password SMS background send failed for user {UserId}", userId);
+                    _logger.LogError(ex, "Verification SMS background send failed for user {UserId}", userId);
                 }
             });
         }
@@ -872,8 +1005,18 @@ namespace IdentityManagementSystem.API.Controllers
     internal sealed class ForgotPasswordOtpState
     {
         public long UserId { get; set; }
+        public Guid SecurityStamp { get; set; }
         public string CodeHash { get; set; } = string.Empty;
         public DateTimeOffset ExpiresAt { get; set; }
         public int FailedAttempts { get; set; }
+    }
+
+    internal sealed record ForgotPasswordResetGrant(long UserId, Guid SecurityStamp);
+
+    internal sealed class LoginOtpChallenge(string codeHash)
+    {
+        public string CodeHash { get; } = codeHash;
+        public int FailedAttempts { get; set; }
+        public bool Used { get; set; }
     }
 }

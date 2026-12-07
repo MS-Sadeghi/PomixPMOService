@@ -38,7 +38,7 @@
       "MinLenghtUsername": 5
     },
     "PasswordPolicySettings": {
-      "MinPasswordLengthForGeneralUsers": 10,
+      "MinPasswordLengthForGeneralUsers": 8,
       "MinPasswordLengthForAdminUsers": 13,
       "RequireUppercase": true,
       "UppercaseLen": 1,

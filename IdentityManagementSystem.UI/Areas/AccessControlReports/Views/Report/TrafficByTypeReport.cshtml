@@ -258,8 +258,10 @@
         <div id="errorBox" class="alert alert-danger d-none"></div>
         <div id="customExportButtons" class="btn-group mb-3 d-none">
             <button class="btn btn-info-light" id="btnPrint"><i class="ti ti-printer"></i> پرینت</button>
-            <button class="btn btn-info-light" id="btnExcel"><i class="ti ti-file-spreadsheet"></i> اکسل</button>
+            <button type="button" class="btn btn-info-light" data-report-format="xlsx"><i class="ti ti-file-spreadsheet"></i> خروجی Excel</button>
+            <button type="button" class="btn btn-info-light" data-report-format="pdf"><i class="ti ti-file-text"></i> خروجی PDF</button>
         </div>
+        <div id="reportExportStatus" class="text-danger" role="status"></div>
 
         <div id="grid-loading">
             <div class="spinner-border text-primary" role="status"><span class="visually-hidden">در حال بارگذاری...</span></div>
@@ -277,6 +279,7 @@
     <script>
         let gridInstance = null;
         let gridData = [];
+        let reportMeta;
         const reportHeaders = ['ردیف', 'تاریخ گزارش', 'مسیر تردد', 'ترانزیت', 'کامیون ایرانی', 'سرنشین ایرانی', 'جمع'];
 
         function fmt(n) {
@@ -333,21 +336,19 @@
             return checked.map(function () { return $("label[for='" + this.id + "']").text(); }).get().join('، ');
         }
 
-        function getReportMeta() {
+        function getReportFilters() {
             return {
                 title: 'گزارش تفکیک نوع تردد',
                 items: [
                     { label: 'بازه تاریخ', value: $("input[name='StartDate']").val() + ' تا ' + $("input[name='EndDate']").val() },
                     { label: 'بازه ساعت', value: $("input[name='StartTime']").val() + ' تا ' + $("input[name='EndTime']").val() },
-                    { label: 'نوع تردد', value: getSelectedTrafficTypeLabels() },
-                    { label: 'تعداد رکورد', value: gridData.length.toLocaleString('fa-IR') },
-                    { label: 'تاریخ و ساعت تهیه گزارش', value: getPersianDateTime() }
+                    { label: 'نوع تردد', value: getSelectedTrafficTypeLabels() }
                 ]
             };
         }
 
         function getReportRows() {
-            return gridData.map(r => [r[0], r[1], r[2], fmt(r[3]), fmt(r[4]), fmt(r[5]), fmt(r[6])]);
+            return gridData.map(([index, date, entrance, ...counts]) => [index, date, entrance, ...counts.map(Number)]);
         }
 
         function renderPrintArea(meta, headers, rows) {
@@ -376,31 +377,9 @@
             document.getElementById('printArea').innerHTML = html;
         }
 
-        function exportToExcel(filename, meta, headers, rows) {
-            if (typeof XLSX === 'undefined') return;
-
-            const aoa = [[meta.title]];
-            meta.items.forEach(item => aoa.push([item.label + ': ' + item.value]));
-            aoa.push([]);
-            aoa.push(headers);
-            rows.forEach(r => aoa.push(r));
-
-            const ws = XLSX.utils.aoa_to_sheet(aoa);
-            ws['!cols'] = headers.map(() => ({ wch: 24 }));
-            ws['!merges'] = [
-                { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
-                ...meta.items.map((_, i) => ({ s: { r: i + 1, c: 0 }, e: { r: i + 1, c: headers.length - 1 } }))
-            ];
-
-            const wb = XLSX.utils.book_new();
-            wb.Workbook = { Views: [{ RTL: true }] };
-            XLSX.utils.book_append_sheet(wb, ws, meta.title.slice(0, 31));
-
-            XLSX.writeFile(wb, filename);
-        }
-
         function showGridLoading(show) {
             document.getElementById('grid-loading').classList.toggle('show', show);
+            $('#btnSearch, #customExportButtons button').prop('disabled', show);
         }
 
         function badgeFmt(cell) {
@@ -513,6 +492,7 @@
                 return;
             }
 
+            const requestMeta = getReportFilters();
             showGridLoading(true);
             $.ajax({
                 url: '/AccessControlReports/Report/TrafficByTypeReportAjax',
@@ -533,6 +513,7 @@
                         return;
                     }
                     updateGrid(rows);
+                    reportMeta = requestMeta;
                 },
                 error: function (xhr) {
                     let message = "خطا در ارتباط با سرور";
@@ -546,15 +527,28 @@
             });
         });
 
+        function getReportMeta() {
+            return {
+                ...reportMeta,
+                items: [...reportMeta.items,
+                    { label: 'تعداد رکورد', value: gridData.length },
+                    { label: 'تاریخ و ساعت تهیه گزارش', value: getPersianDateTime() }
+                ]
+            };
+        }
+
+        ReportExport.bind(document.getElementById('customExportButtons'), () => {
+            if (!gridData.length || !reportMeta) return;
+            const rows = getReportRows();
+            return { ...getReportMeta(), tables: [{ name: 'نتایج', headers: reportHeaders, rows }] };
+        }, document.getElementById('reportExportStatus'));
+
         $("#btnPrint").on("click", function () {
             if (!gridData.length) return;
             renderPrintArea(getReportMeta(), reportHeaders, getReportRows());
             window.print();
         });
 
-        $("#btnExcel").on("click", function () {
-            if (!gridData.length) return;
-            exportToExcel('گزارش_تفکیک_نوع_تردد.xlsx', getReportMeta(), reportHeaders, getReportRows());
-        });
+
     </script>
 }

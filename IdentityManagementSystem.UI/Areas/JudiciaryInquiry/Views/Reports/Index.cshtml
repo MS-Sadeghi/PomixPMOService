@@ -3,6 +3,8 @@
     Layout = "~/Areas/JudiciaryInquiry/Views/Shared/_JudiciaryInquiryLayout.cshtml";
 }
 
+@model IdentityManagementSystem.UI.Controllers.ReportsViewModel
+
 <!-- Chart.js محلی (بدون اینترنت) -->
 <script src="~/js/chart.min.js"></script>
 
@@ -22,6 +24,19 @@
     <h1 class="text-primary mb-4">
         <i class="fa fa-chart-bar"></i> گزارش‌گیری زنده
     </h1>
+
+    @if (ViewBag.Error is string error)
+    {
+        <div class="alert alert-danger" role="alert">@error</div>
+    }
+    else
+    {
+        <div id="judiciaryReportExport" class="btn-group mb-3">
+            <button type="button" class="btn btn-outline-primary" data-report-format="xlsx">خروجی Excel</button>
+            <button type="button" class="btn btn-outline-primary" data-report-format="pdf">خروجی PDF</button>
+        </div>
+        <div id="judiciaryReportExportStatus" class="text-danger" role="status"></div>
+    }
 
     <!-- جستجوی سند -->
     <div class="card shadow mb-4">
@@ -163,6 +178,57 @@
 </div>
 
 @section Scripts {
+    @await Html.PartialAsync("~/Views/Shared/_ReportExportScripts.cshtml")
+    @if (ViewBag.Error == null)
+    {
+        var exportReport = new
+        {
+            title = "گزارش استعلام قضایی",
+            items = string.IsNullOrEmpty(Model.SearchedDocNumber)
+                ? Array.Empty<object>()
+                : new object[]
+                {
+                    new { label = "شناسه سند جستجوشده", value = Model.SearchedDocNumber },
+                    new { label = "تعداد درخواست سند", value = Model.DocRequestCount }
+                },
+            tables = new[]
+            {
+                new
+                {
+                    name = "وضعیت درخواست‌ها",
+                    headers = new[] { "وضعیت", "تعداد درخواست" },
+                    rows = new object[][]
+                    {
+                        new object[] { "کل درخواست‌ها", Model.Stats.Total },
+                        new object[] { "تایید شده", Model.Stats.Approved },
+                        new object[] { "رد شده", Model.Stats.Rejected },
+                        new object[] { "در انتظار", Model.Stats.Pending }
+                    }
+                },
+                new
+                {
+                    name = "کارمند برتر",
+                    headers = new[] { "بازه", "کارمند", "تعداد درخواست" },
+                    rows = new object[][]
+                    {
+                        new object[] { "هفته", Model.TopUserWeek.Username, Model.TopUserWeek.RequestCount },
+                        new object[] { "ماه", Model.TopUserMonth.Username, Model.TopUserMonth.RequestCount },
+                        new object[] { "سال", Model.TopUserYear.Username, Model.TopUserYear.RequestCount }
+                    }
+                },
+                new
+                {
+                    name = "۱۰ سند پر درخواست",
+                    headers = new[] { "شناسه سند", "تعداد درخواست" },
+                    rows = Model.TopDocuments.Select(doc => new object[] { doc.DocumentNumber, doc.RequestCount }).ToArray()
+                }
+            }
+        };
+        <script>
+            ReportExport.bind(document.getElementById('judiciaryReportExport'),
+                () => (@Json.Serialize(exportReport)), document.getElementById('judiciaryReportExportStatus'));
+        </script>
+    }
     <script>
         // کاملاً آفلاین کار می‌کنه!
         const ctx = document.getElementById('pieChart').getContext('2d');
